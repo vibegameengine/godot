@@ -1368,6 +1368,10 @@ private:
 	ClassNode *head = nullptr;
 	Node *list = nullptr;
 	List<ParserError> errors;
+	// Resource paths referenced via preload() with a literal string path. Collected during
+	// parsing so ResourceFormatLoaderGDScript::get_dependencies() can report them to the
+	// export dependency walker (fixes preloaded resources missing from selective exports).
+	List<String> dependencies;
 
 #ifdef DEBUG_ENABLED
 public:
@@ -1663,9 +1667,8 @@ public:
 	bool annotation_exists(const String &p_annotation_name) const;
 
 	const List<ParserError> &get_errors() const { return errors; }
-	const List<String> get_dependencies() const {
-		// TODO: Keep track of deps.
-		return List<String>();
+	const List<String> &get_dependencies() const {
+		return dependencies;
 	}
 
 #ifdef DEBUG_ENABLED
