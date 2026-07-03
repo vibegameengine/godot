@@ -130,6 +130,10 @@ Config::Config() {
 	// sanity clamp buffer size to 16K..1MB
 	max_uniform_buffer_size = CLAMP(max_uniform_buffer_size, 16384, 1048576);
 
+	// KHR_parallel_shader_compile lets the driver compile/link shaders on background threads;
+	// we kick compilation without immediately querying status and poll COMPLETION_STATUS_KHR.
+	parallel_shader_compile_supported = extensions.has("GL_KHR_parallel_shader_compile") || extensions.has("KHR_parallel_shader_compile");
+
 	support_anisotropic_filter = extensions.has("GL_EXT_texture_filter_anisotropic");
 	if (support_anisotropic_filter) {
 		glGetFloatv(_GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &anisotropic_level);
