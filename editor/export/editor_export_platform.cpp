@@ -686,6 +686,33 @@ void EditorExportPlatform::_export_find_dependencies(const String &p_path, HashS
 	for (int i = 0; i < deps.size(); i++) {
 		_export_find_dependencies(deps[i], p_paths);
 	}
+
+	// Also follow RESOURCE-level dependencies, computed live here. The cached file deps can miss
+	// what a resource actually references — most importantly an imported scene's materials →
+	// textures (.glb/.fbx → .scn → .ctex): during the filesystem scan the imported scene / uid
+	// cache may not be ready, so those deps never get cached, leaving models exported untextured.
+	// Querying ResourceLoader at export time (everything imported) resolves them reliably.
+	List<String> res_deps;
+	ResourceLoader::get_dependencies(p_path, &res_deps, false);
+	for (const String &res_dep : res_deps) {
+		// Format (binary loader): "uid://id[::type]::res://fallback" / "res://path[::type]" /
+		// "uid://id". Prefer the trailing fallback path; else resolve the leading uid.
+		Vector<String> parts = res_dep.split("::");
+		String dep_path;
+		for (int j = parts.size() - 1; j >= 0; j--) {
+			if (parts[j].begins_with("res://") || parts[j].begins_with("uid://")) {
+				dep_path = parts[j];
+				break;
+			}
+		}
+		if (dep_path.is_empty() && parts.size() > 0) {
+			dep_path = parts[0];
+		}
+		dep_path = ResourceUID::ensure_path(dep_path);
+		if (!dep_path.is_empty() && dep_path.begins_with("res://")) {
+			_export_find_dependencies(dep_path, p_paths);
+		}
+	}
 }
 
 void EditorExportPlatform::_edit_files_with_filter(Ref<DirAccess> &da, const Vector<String> &p_filters, HashSet<String> &r_list, bool exclude) {

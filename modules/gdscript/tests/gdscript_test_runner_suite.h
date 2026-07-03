@@ -31,6 +31,7 @@
 #pragma once
 
 #include "../gdscript_cache.h"
+#include "../gdscript_parser.h"
 #include "gdscript_test_runner.h"
 
 #include "core/io/file_access.h"
@@ -68,6 +69,23 @@ TEST_SUITE("[Modules][GDScript]") {
 	}
 }
 #endif // TOOLS_ENABLED
+
+TEST_CASE("[Modules][GDScript] Parser collects literal preload() dependencies") {
+	const String source = R"(extends Node
+const DATA := preload("res://addons/example/data.tres")
+
+func _ready() -> void:
+	var widget := preload("res://scenes/widget.tscn")
+)";
+
+	GDScriptParser parser;
+	const Error err = parser.parse(source, "res://test_preload_deps.gd", false);
+	CHECK(err == OK);
+
+	const List<String> &deps = parser.get_dependencies();
+	CHECK(deps.find("res://addons/example/data.tres") != nullptr);
+	CHECK(deps.find("res://scenes/widget.tscn") != nullptr);
+}
 
 TEST_CASE("[Modules][GDScript] Load source code dynamically and run it") {
 	GDScriptLanguage::get_singleton()->init();

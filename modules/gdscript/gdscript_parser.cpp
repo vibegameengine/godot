@@ -2867,6 +2867,18 @@ GDScriptParser::ExpressionNode *GDScriptParser::parse_identifier(ExpressionNode 
 	if (identifier->name.string().is_empty()) {
 		print_line("Empty identifier found.");
 	}
+	// Record references to global (class_name) classes as dependencies so the export
+	// dependency walker packs their scripts. Covers X.new(), static calls (Foo.bar()),
+	// enum/const access (GameEnums.VALUE) and type usages — none of which are preload()
+	// but are real dependencies. Over-inclusion (a local shadowing a class name) is
+	// harmless. Pairs with the preload() tracking above to make code-wired projects
+	// exportable via "selected scenes (and dependencies)".
+	if (ScriptServer::is_global_class(identifier->name)) {
+		const String global_class_path = ScriptServer::get_global_class_path(identifier->name);
+		if (!global_class_path.is_empty()) {
+			dependencies.push_back(global_class_path);
+		}
+	}
 	identifier->suite = current_suite;
 
 	if (current_suite != nullptr && current_suite->has_local(identifier->name)) {
@@ -3734,6 +3746,12 @@ GDScriptParser::ExpressionNode *GDScriptParser::parse_preload(ExpressionNode *p_
 		push_error(R"(Expected resource path after "(".)");
 	} else if (preload->path->type == Node::LITERAL) {
 		override_completion_context(preload->path, COMPLETION_RESOURCE_PATH, preload);
+		// Record the preloaded resource path as a dependency so the export dependency
+		// walker (via ResourceFormatLoaderGDScript::get_dependencies) includes it.
+		const LiteralNode *literal = static_cast<const LiteralNode *>(preload->path);
+		if (literal->value.get_type() == Variant::STRING) {
+			dependencies.push_back(literal->value);
+		}
 	}
 
 	pop_completion_call();

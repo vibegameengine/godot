@@ -146,15 +146,25 @@ Vector<String> EditorFileSystemDirectory::get_file_deps(int p_idx) const {
 
 	for (int i = 0; i < files[p_idx]->deps.size(); i++) {
 		String dep = files[p_idx]->deps[i];
-		int sep_idx = dep.find("::"); //may contain type information, unwanted
-		if (sep_idx != -1) {
-			dep = dep.substr(0, sep_idx);
+		// Dependency strings carry "uid[::type]::fallback_path": the uid first, and an explicit
+		// res:// fallback path last. Capture that fallback so an unresolvable uid doesn't drop the
+		// dependency entirely (e.g. when the uid cache is incomplete, as on a headless export).
+		String fallback;
+		const int first_sep = dep.find("::"); //may contain type information, unwanted
+		const int last_sep = dep.rfind("::");
+		if (last_sep != -1 && last_sep != first_sep) {
+			fallback = dep.substr(last_sep + 2);
+		}
+		if (first_sep != -1) {
+			dep = dep.substr(0, first_sep);
 		}
 		ResourceUID::ID uid = ResourceUID::get_singleton()->text_to_id(dep);
 		if (uid != ResourceUID::INVALID_ID) {
 			//return proper dependency resource from uid
 			if (ResourceUID::get_singleton()->has_id(uid)) {
 				dep = ResourceUID::get_singleton()->get_id_path(uid);
+			} else if (!fallback.is_empty()) {
+				dep = fallback;
 			} else {
 				continue;
 			}
