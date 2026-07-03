@@ -106,7 +106,12 @@ private:
 	};
 
 	void _get_uniform_locations(Version::Specialization &spec, Version *p_version);
-	void _compile_specialization(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization);
+	// Kick a specialization's compile+link. With p_async and KHR_parallel_shader_compile, returns
+	// with build_queued=true WITHOUT blocking; call _complete_specialization later to finalize.
+	void _compile_specialization(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization, bool p_async = false);
+	// Finalize a kicked specialization: poll completion, validate status, fetch uniform locations.
+	// Returns false only while an async compile is still in progress (call again later).
+	bool _complete_specialization(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization);
 
 	void _clear_version(Version *p_version);
 	void _initialize_version(Version *p_version);
@@ -192,23 +197,34 @@ protected:
 
 		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
 		if (!spec) {
-			if (false) {
-				// Queue load this specialization and use defaults in the meantime (TODO)
+			// Kick the compile asynchronously (KHR_parallel_shader_compile) and render with the
+			// default, fully-featured specialization in the meantime, so a newly-seen material
+			// never blocks the frame while its shader compiles. Falls back to a synchronous
+			// compile automatically when async is unsupported.
+			Version::Specialization s;
+			_compile_specialization(s, p_variant, version, p_specialization, true);
+			version->variants[p_variant].insert(p_specialization, s);
+			spec = version->variants[p_variant].getptr(p_specialization);
+		}
 
-				spec = version->variants[p_variant].getptr(specialization_default_mask);
-			} else {
-				// Compile on the spot
-				Version::Specialization s;
-				_compile_specialization(s, p_variant, version, p_specialization);
-				version->variants[p_variant].insert(p_specialization, s);
-				spec = version->variants[p_variant].getptr(p_specialization);
-				if (shader_cache_dir_valid) {
-					_save_to_cache(version);
+		if (spec->build_queued) {
+			// Try to finish it; if it is still compiling on a background thread, use the default
+			// specialization for now and finish it on a later frame.
+			if (!_complete_specialization(*spec, p_variant, version, p_specialization)) {
+				Version::Specialization *def = version->variants[p_variant].getptr(specialization_default_mask);
+				if (def && def->ok) {
+					spec = def;
+				} else {
+					// No default fallback available yet — finish this one synchronously. Clearing
+					// build_queued makes _complete_specialization skip the async poll and block on
+					// the driver's status query instead of busy-waiting.
+					spec->build_queued = false;
+					_complete_specialization(*spec, p_variant, version, p_specialization);
 				}
 			}
-		} else if (spec->build_queued) {
-			// Still queued, wait
-			spec = version->variants[p_variant].getptr(specialization_default_mask);
+			if (shader_cache_dir_valid && spec->ok) {
+				_save_to_cache(version);
+			}
 		}
 
 		if (!spec || !spec->ok) {
@@ -223,6 +239,12 @@ protected:
 
 	_FORCE_INLINE_ int _version_get_uniform(int p_which, RID p_version, int p_variant, uint64_t p_specialization) {
 		ERR_FAIL_INDEX_V(p_which, uniform_count, -1);
+		// Uniforms are queried for the just-bound program. While a requested specialization is
+		// still compiling asynchronously we bind the default one instead (see _version_bind_shader),
+		// so read locations from the ACTUALLY-bound spec (current_shader) to keep them consistent.
+		if (current_shader && current_shader->ok && p_which < int(current_shader->uniform_location.size())) {
+			return current_shader->uniform_location[p_which];
+		}
 		Version *version = version_owner.get_or_null(p_version);
 		ERR_FAIL_NULL_V(version, -1);
 		ERR_FAIL_INDEX_V(p_variant, int(version->variants.size()), -1);
